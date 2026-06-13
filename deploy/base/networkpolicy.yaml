@@ -1,0 +1,45 @@
+# Default-deny, then poke holes. Without a default-deny policy, every pod in
+# the namespace can talk to every other pod, which is how a single compromised
+# container turns into a bad afternoon. This is the baseline I'd want anywhere.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+# Let traffic into the gateway on its HTTP port (from anywhere in-cluster;
+# tighten with namespaceSelector once an ingress controller namespace is known).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-gateway-http
+spec:
+  podSelector:
+    matchLabels:
+      app: gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: http
+---
+# Let Prometheus scrape both services' metrics ports.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-metrics-scrape
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: http
+        - port: metrics

@@ -1,0 +1,15 @@
+# Headless-ish service that exists purely so Prometheus has a stable target to
+# scrape the processor's /metrics. The processor has no real API.
+apiVersion: v1
+kind: Service
+metadata:
+  name: processor
+  labels:
+    app: processor
+spec:
+  selector:
+    app: processor
+  ports:
+    - name: metrics
+      port: 8081
+      targetPort: metrics

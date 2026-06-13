@@ -1,0 +1,47 @@
+# The processor is a plain Deployment — no canary. It's a background consumer,
+# not user-facing, and JetStream's durable consumer means a rolling restart
+# just picks up where it left off. Progressive delivery here would be
+# ceremony without payoff. (Knowing when NOT to use the fancy thing matters.)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: processor
+  labels:
+    app: processor
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: processor
+  template:
+    metadata:
+      labels:
+        app: processor
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: processor
+          image: ghcr.io/asif/conveyor-processor:latest # overlays pin a real tag
+          ports:
+            - name: metrics
+              containerPort: 8081
+          envFrom:
+            - configMapRef:
+                name: conveyor-config
+            - secretRef:
+                name: conveyor-secrets
+          livenessProbe:
+            httpGet: { path: /healthz, port: metrics }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

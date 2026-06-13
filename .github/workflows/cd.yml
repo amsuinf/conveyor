@@ -1,0 +1,49 @@
+name: CD (promote to dev)
+
+# Once CI has built+pushed images for a commit on main, pin the dev overlay to
+# that exact SHA and commit it. ArgoCD's ApplicationSet is watching the repo,
+# so it picks the change up and rolls dev forward — and because gateway is an
+# Argo Rollout, that rollout is itself a canary with automated analysis.
+#
+# Promotion to prod is intentionally NOT automatic. That's a human decision
+# (a PR bumping overlays/prod), which is the gate I'd want in real life.
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  promote-dev:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pin dev overlay to the built SHA
+        working-directory: deploy/overlays/dev
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          curl -sSL https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.4.3/kustomize_v5.4.3_linux_amd64.tar.gz | tar xz
+          ./kustomize edit set image \
+            ghcr.io/asif/conveyor-gateway=ghcr.io/${OWNER}/conveyor-gateway:${SHA} \
+            ghcr.io/asif/conveyor-processor=ghcr.io/${OWNER}/conveyor-processor:${SHA}
+
+      - name: Commit promotion
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then echo "nothing to promote"; exit 0; fi
+          git commit -am "chore(dev): promote conveyor to ${SHA}"
+          git push

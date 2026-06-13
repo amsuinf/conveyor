@@ -1,0 +1,38 @@
+# One ApplicationSet instead of hand-writing an Application per environment.
+# It walks the overlays/ directory and creates a synced ArgoCD app for each one
+# it finds. Add overlays/staging tomorrow and it shows up automatically — no
+# new YAML here. That's the bit I like about generators.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: conveyor
+  namespace: argocd
+spec:
+  generators:
+    - git:
+        repoURL: https://github.com/asif/conveyor.git
+        revision: main
+        directories:
+          - path: deploy/overlays/*
+  template:
+    metadata:
+      # e.g. "conveyor-dev", "conveyor-prod"
+      name: "conveyor-{{path.basename}}"
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/asif/conveyor.git
+        targetRevision: main
+        path: "{{path}}"
+      destination:
+        server: https://kubernetes.default.svc
+        # The overlay's own namespace transformer sets the real namespace;
+        # CreateNamespace handles first-time bootstrap.
+        namespace: "conveyor-{{path.basename}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ApplyOutOfSyncOnly=true

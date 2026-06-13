@@ -1,0 +1,22 @@
+# The check the canary has to pass. Argo Rollouts runs this against Prometheus
+# during the rollout: if the gateway's success rate drops below 95% across
+# three reads, the analysis fails, and the rollout aborts and rolls back to the
+# previous version automatically.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: gateway-success-rate
+spec:
+  metrics:
+    - name: success-rate
+      interval: 30s
+      count: 3           # take three measurements...
+      failureLimit: 1    # ...and tolerate at most one bad one
+      successCondition: result[0] >= 0.95
+      provider:
+        prometheus:
+          address: http://prometheus-operated.monitoring.svc:9090
+          query: |
+            sum(rate(gateway_http_requests_total{code!~"5.."}[2m]))
+              /
+            sum(rate(gateway_http_requests_total[2m]))

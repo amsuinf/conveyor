@@ -1,0 +1,18 @@
+# Go
+/bin/
+*.out
+cover.out
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfvars
+.terraform.lock.hcl
+
+# Local / editor
+.DS_Store
+*.log
+.idea/
+.vscode/

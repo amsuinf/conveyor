@@ -1,0 +1,75 @@
+# The whole system on your laptop: both services, NATS (with JetStream),
+# Postgres, Jaeger for traces, Prometheus for metrics. `docker compose up` and
+# you can watch an order flow across services in Jaeger as a single trace —
+# which is the thing I most wanted to be able to show.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: conveyor
+      POSTGRES_PASSWORD: conveyor
+      POSTGRES_DB: conveyor
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U conveyor"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  nats:
+    image: nats:2.10-alpine
+    command: ["-js"] # JetStream on; without this, publishes have nowhere durable to land
+    ports:
+      - "4222:4222"
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.57
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686" # UI -> http://localhost:16686
+      - "4318:4318"   # OTLP/HTTP, where the services ship spans
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  gateway:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        SERVICE: gateway
+    environment:
+      LISTEN_ADDR: ":8080"
+      DATABASE_URL: "postgres://conveyor:conveyor@postgres:5432/conveyor?sslmode=disable"
+      NATS_URL: "nats://nats:4222"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "jaeger:4318"
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
+
+  processor:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        SERVICE: processor
+    environment:
+      METRICS_ADDR: ":8081"
+      DATABASE_URL: "postgres://conveyor:conveyor@postgres:5432/conveyor?sslmode=disable"
+      NATS_URL: "nats://nats:4222"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "jaeger:4318"
+    ports:
+      - "8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started

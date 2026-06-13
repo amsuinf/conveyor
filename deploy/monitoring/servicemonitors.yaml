@@ -1,0 +1,33 @@
+# Tell the Prometheus Operator how to find our pods. With these in place,
+# scraping is automatic — no editing a central prometheus.yml every time a
+# service moves. The `release: kube-prometheus-stack` label is what the
+# operator's serviceMonitorSelector looks for by default.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: gateway
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: gateway
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: processor
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: processor
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s

@@ -1,0 +1,46 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: conveyor
+
+resources:
+  - ../../base
+  - namespace.yaml
+  - external-secret.yaml # DATABASE_URL comes from AWS Secrets Manager, not git
+
+# Prod config points at the managed/clustered dependencies.
+configMapGenerator:
+  - name: conveyor-config
+    literals:
+      - NATS_URL=nats://nats.messaging.svc:4222
+      - OTEL_EXPORTER_OTLP_ENDPOINT=otel-collector.observability.svc:4318
+      - LISTEN_ADDR=:8080
+      - METRICS_ADDR=:8081
+
+# NOTE: deliberately no secretGenerator here. The conveyor-secrets Secret is
+# created in-cluster by the ExternalSecret (external-secrets.io) from AWS
+# Secrets Manager. Prod credentials never live in this repo. The base workload
+# already references `conveyor-secrets`, so this just works.
+
+images:
+  - name: ghcr.io/asif/conveyor-gateway
+    newTag: "1.0.0"
+  - name: ghcr.io/asif/conveyor-processor
+    newTag: "1.0.0"
+
+# Scale up for prod and pin a PodDisruptionBudget-friendly replica count.
+patches:
+  - target:
+      kind: Rollout
+      name: gateway
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 5
+  - target:
+      kind: Deployment
+      name: processor
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 4

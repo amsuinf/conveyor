@@ -1,0 +1,89 @@
+# Guardrails enforced by Kyverno at admission time. The idea: instead of
+# hoping every manifest reviewer remembers the rules, the cluster itself
+# refuses anything that breaks them. These three catch the mistakes I've
+# actually seen cause incidents.
+#
+# Set to Enforce — the API server rejects violating pods. Start in Audit when
+# rolling out to an existing cluster so you don't block deploys on day one.
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-latest-tag
+  annotations:
+    policies.kyverno.io/description: >-
+      :latest is not a version. It makes rollbacks meaningless and makes "what
+      is actually running" unanswerable. Require an explicit tag.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-image-tag
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        message: "Images must use an explicit, non-':latest' tag."
+        pattern:
+          spec:
+            containers:
+              - image: "!*:latest"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-resource-limits
+  annotations:
+    policies.kyverno.io/description: >-
+      A container with no requests/limits can starve its neighbours or get
+      OOM-killed unpredictably. Make them mandatory.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-requests-limits
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        message: "CPU/memory requests and limits are required on every container."
+        pattern:
+          spec:
+            containers:
+              - resources:
+                  requests:
+                    cpu: "?*"
+                    memory: "?*"
+                  limits:
+                    memory: "?*"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-non-root
+  annotations:
+    policies.kyverno.io/description: >-
+      Containers must not run as root and must drop all Linux capabilities.
+      Defence in depth — if the app is popped, the blast radius is smaller.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: run-as-non-root
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        message: "Containers must set runAsNonRoot=true and drop ALL capabilities."
+        pattern:
+          spec:
+            =(securityContext):
+              =(runAsNonRoot): "true"
+            containers:
+              - securityContext:
+                  runAsNonRoot: "true"
+                  capabilities:
+                    drop: ["ALL"]

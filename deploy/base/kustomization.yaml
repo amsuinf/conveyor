@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Common config + secrets live as generators here so each overlay can override
+# the values without touching the workload YAML. The generated names get a
+# content hash suffix, and kustomize rewrites every reference to match — so a
+# config change forces a new pod rollout automatically. Nice property.
+
+resources:
+  - gateway-rollout.yaml
+  - gateway-service.yaml
+  - gateway-analysis.yaml
+  - processor-deployment.yaml
+  - processor-service.yaml
+  - networkpolicy.yaml
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: conveyor
+    includeSelectors: false

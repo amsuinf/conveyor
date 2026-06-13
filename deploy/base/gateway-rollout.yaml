@@ -1,0 +1,70 @@
+# The gateway ships as an Argo Rollout, not a plain Deployment. That's the
+# whole point of this layer: new versions go out as a canary, get checked
+# against real Prometheus metrics mid-rollout, and roll themselves back if the
+# error rate spikes — no human watching a dashboard at 2am.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: gateway
+  labels:
+    app: gateway
+spec:
+  replicas: 3
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: ghcr.io/asif/conveyor-gateway:latest # overlays pin a real tag
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: conveyor-config
+            - secretRef:
+                name: conveyor-secrets
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+  strategy:
+    canary:
+      # No service mesh here, so this is a replica-weighted canary (20% of pods
+      # run the new version). Good enough to catch a bad release. With Istio or
+      # the nginx ingress you'd add trafficRouting for true % traffic splits —
+      # see docs/decisions.md.
+      steps:
+        - setWeight: 20
+        - pause: { duration: 30s }
+        - analysis:
+            templates:
+              - templateName: gateway-success-rate
+        - setWeight: 50
+        - pause: { duration: 30s }
+        - analysis:
+            templates:
+              - templateName: gateway-success-rate
+        - setWeight: 100

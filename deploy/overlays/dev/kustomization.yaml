@@ -1,0 +1,48 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: conveyor-dev
+
+resources:
+  - ../../base
+  - namespace.yaml
+  - dependencies.yaml # dev-only in-cluster Postgres + NATS
+
+# Dev config: point at the in-cluster dependencies we ship in this overlay.
+configMapGenerator:
+  - name: conveyor-config
+    literals:
+      - NATS_URL=nats://nats:4222
+      - OTEL_EXPORTER_OTLP_ENDPOINT=otel-collector.observability.svc:4318
+      - LISTEN_ADDR=:8080
+      - METRICS_ADDR=:8081
+
+# In dev we're fine with a literal secret — it's a throwaway database. Prod
+# does NOT do this (see overlays/prod).
+secretGenerator:
+  - name: conveyor-secrets
+    literals:
+      - DATABASE_URL=postgres://conveyor:conveyor@postgres:5432/conveyor?sslmode=disable
+
+images:
+  - name: ghcr.io/asif/conveyor-gateway
+    newTag: dev
+  - name: ghcr.io/asif/conveyor-processor
+    newTag: dev
+
+# Run lean in dev — one of each is plenty.
+patches:
+  - target:
+      kind: Rollout
+      name: gateway
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: Deployment
+      name: processor
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 1

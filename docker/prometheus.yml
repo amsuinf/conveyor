@@ -1,0 +1,13 @@
+# Local-only Prometheus config. In the cluster we don't scrape by hand like
+# this — the ServiceMonitors in deploy/monitoring let the Prometheus Operator
+# discover targets automatically. This file just makes the compose stack useful.
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: gateway
+    static_configs:
+      - targets: ["gateway:8080"]
+  - job_name: processor
+    static_configs:
+      - targets: ["processor:8081"]

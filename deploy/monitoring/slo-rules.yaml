@@ -1,0 +1,121 @@
+# SLO: 99.9% of gateway requests succeed (non-5xx), measured over 30 days.
+# That leaves an error budget of 0.1%.
+#
+# The alerting here is the multi-window, multi-burn-rate approach from the
+# Google SRE workbook. The idea in one sentence: page loudly when we're
+# burning the monthly budget fast, open a ticket when we're burning it slowly,
+# and require BOTH a long and a short window to fire so we get fast detection
+# without flapping on a brief blip.
+#
+#   burn rate = (errors over window) / (error budget)
+#   14.4x over 1h  => the whole month's budget gone in ~2 days  -> PAGE
+#   6x   over 6h   => budget gone in ~5 days                    -> PAGE
+#   3x   over 1d   => slow burn                                 -> TICKET
+#   1x   over 3d   => very slow burn                            -> TICKET
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: conveyor-slo
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    # --- recording rules: error ratio at several time windows ---
+    - name: conveyor.slo.ratios
+      interval: 30s
+      rules:
+        - record: gateway:request_error_ratio:rate5m
+          expr: |
+            sum(rate(gateway_http_requests_total{code=~"5.."}[5m]))
+              / sum(rate(gateway_http_requests_total[5m]))
+        - record: gateway:request_error_ratio:rate30m
+          expr: |
+            sum(rate(gateway_http_requests_total{code=~"5.."}[30m]))
+              / sum(rate(gateway_http_requests_total[30m]))
+        - record: gateway:request_error_ratio:rate1h
+          expr: |
+            sum(rate(gateway_http_requests_total{code=~"5.."}[1h]))
+              / sum(rate(gateway_http_requests_total[1h]))
+        - record: gateway:request_error_ratio:rate2h
+          expr: |
+            sum(rate(gateway_http_requests_total{code=~"5.."}[2h]))
+              / sum(rate(gateway_http_requests_total[2h]))
+        - record: gateway:request_error_ratio:rate6h
+          expr: |
+            sum(rate(gateway_http_requests_total{code=~"5.."}[6h]))
+              / sum(rate(gateway_http_requests_total[6h]))
+        - record: gateway:request_error_ratio:rate1d
+          expr: |
+            sum(rate(gateway_http_requests_total{code=~"5.."}[1d]))
+              / sum(rate(gateway_http_requests_total[1d]))
+        - record: gateway:request_error_ratio:rate3d
+          expr: |
+            sum(rate(gateway_http_requests_total{code=~"5.."}[3d]))
+              / sum(rate(gateway_http_requests_total[3d]))
+
+    # --- burn-rate alerts (budget = 0.001) ---
+    - name: conveyor.slo.burnrate
+      rules:
+        - alert: GatewayErrorBudgetBurnFast
+          expr: |
+            gateway:request_error_ratio:rate1h  > (14.4 * 0.001)
+            and
+            gateway:request_error_ratio:rate5m  > (14.4 * 0.001)
+          for: 2m
+          labels:
+            severity: page
+          annotations:
+            summary: "Gateway burning error budget fast (14.4x)"
+            description: "At this rate the 30-day error budget is gone in ~2 days."
+
+        - alert: GatewayErrorBudgetBurnMedium
+          expr: |
+            gateway:request_error_ratio:rate6h  > (6 * 0.001)
+            and
+            gateway:request_error_ratio:rate30m > (6 * 0.001)
+          for: 15m
+          labels:
+            severity: page
+          annotations:
+            summary: "Gateway burning error budget (6x)"
+            description: "Budget exhausted in ~5 days if this continues."
+
+        - alert: GatewayErrorBudgetBurnSlow
+          expr: |
+            gateway:request_error_ratio:rate1d > (3 * 0.001)
+            and
+            gateway:request_error_ratio:rate2h > (3 * 0.001)
+          for: 1h
+          labels:
+            severity: ticket
+          annotations:
+            summary: "Gateway slow error-budget burn (3x)"
+            description: "Not urgent, but worth investigating this week."
+
+    # --- pipeline health (the async half the SLO above doesn't see) ---
+    - name: conveyor.pipeline
+      rules:
+        - alert: ProcessorFailureRateHigh
+          expr: |
+            sum(rate(processor_orders_processed_total{outcome="failed"}[10m]))
+              / sum(rate(processor_orders_processed_total[10m])) > 0.10
+          for: 10m
+          labels:
+            severity: page
+          annotations:
+            summary: "More than 10% of orders are failing in the processor"
+            description: "Check the processor logs and any downstream it calls."
+
+        - alert: OrdersBacklogNotDraining
+          # Gateway accepting orders but the processor isn't completing any ->
+          # the pipeline is stalled (NATS down? processor crashlooping?).
+          expr: |
+            rate(gateway_orders_received_total[10m]) > 0
+            and
+            rate(processor_orders_processed_total[10m]) == 0
+          for: 5m
+          labels:
+            severity: page
+          annotations:
+            summary: "Orders are coming in but nothing is being processed"
+            description: "The pipeline is stalled — check NATS and the processor."
